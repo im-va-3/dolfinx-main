@@ -1,0 +1,438 @@
+# ------------------------------------------------------------------------------
+# Declare the library (target)
+add_library(dolfinx)
+add_library(dolfinx::dolfinx ALIAS dolfinx)
+target_compile_features(dolfinx PUBLIC cxx_std_20)
+set_target_properties(dolfinx PROPERTIES CXX_EXTENSIONS OFF)
+
+# ------------------------------------------------------------------------------
+# Add source files to the target
+set(
+  DOLFINX_DIRS
+  common
+  fem
+  geometry
+  graph
+  io
+  la
+  mesh
+  nls
+  refinement
+)
+
+# Add source to dolfinx target, and get sets of header files
+foreach(DIR ${DOLFINX_DIRS})
+  add_subdirectory(${DIR})
+endforeach()
+
+# Set target include location (for build and installed)
+target_include_directories(
+  dolfinx
+  PUBLIC
+    $<INSTALL_INTERFACE:include>
+    "$<BUILD_INTERFACE:${DOLFINX_SOURCE_DIR};${DOLFINX_SOURCE_DIR}/dolfinx>"
+)
+
+# ------------------------------------------------------------------------------
+# Configure the common/version.h file
+
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/common/version.h.in
+  common/version.h
+  @ONLY
+)
+
+# ------------------------------------------------------------------------------
+# Set target properties
+set_target_properties(
+  dolfinx
+  PROPERTIES
+    VERSION ${DOLFINX_VERSION}
+    SOVERSION ${DOLFINX_VERSION_MAJOR}.${DOLFINX_VERSION_MINOR}
+    WINDOWS_EXPORT_ALL_SYMBOLS ON
+)
+
+if(ENABLE_CLANG_TIDY)
+  find_program(CLANG_TIDY NAMES clang-tidy REQUIRED)
+  set_target_properties(
+    dolfinx
+    PROPERTIES
+      CXX_CLANG_TIDY
+        "${CLANG_TIDY};--config-file=${CMAKE_CURRENT_SOURCE_DIR}/../../.clang-tidy"
+  )
+endif()
+
+# Add git revision and UFCx signature
+target_compile_definitions(
+  dolfinx
+  PUBLIC
+    UFCX_SIGNATURE="${UFCX_SIGNATURE}"
+    DOLFINX_GIT_COMMIT_HASH="${GIT_COMMIT_HASH}"
+)
+
+# ------------------------------------------------------------------------------
+# Set compiler options and definitions
+
+# Set 'Developer' build type flags
+target_compile_options(
+  dolfinx
+  PRIVATE
+    $<$<AND:$<CONFIG:Developer>,$<COMPILE_LANGUAGE:CXX>>:${DOLFINX_CXX_DEVELOPER_FLAGS}>
+)
+
+# Set 'Developer' compile definitions
+target_compile_definitions(
+  dolfinx
+  PRIVATE
+    $<$<AND:$<CONFIG:Developer>,$<COMPILE_LANGUAGE:CXX>>:${DOLFINX_CXX_DEVELOPER_DEFINITIONS}>
+)
+
+# Add version to definitions (public)
+target_compile_definitions(dolfinx PUBLIC DOLFINX_VERSION="${DOLFINX_VERSION}")
+
+# MSVC does not support the optional C99 _Complex type. Consequently, ufcx.h
+# does not contain tabulate_tensor_complex* functions when built with MSVC. On
+# MSVC this DOLFINX macro is set and this removes all calls to
+# tabulate_tensor_complex*.
+if(MSVC)
+  target_compile_definitions(dolfinx PUBLIC DOLFINX_NO_STDC_COMPLEX_KERNELS)
+endif()
+
+# ------------------------------------------------------------------------------
+# Add include directories and libraries of required packages
+
+# pugixml (see https://pugixml.org/docs/manual.html#v1.11)
+if(TARGET pugixml::pugixml)
+  target_link_libraries(dolfinx PUBLIC pugixml::pugixml)
+else()
+  target_link_libraries(dolfinx PUBLIC pugixml)
+endif()
+
+# UFCx
+if(TARGET UFCx::UFCx)
+  target_link_libraries(dolfinx PUBLIC UFCx::UFCx)
+elseif(TARGET ufcx::ufcx)
+  target_link_libraries(dolfinx PUBLIC ufcx::ufcx)
+endif()
+
+# Basix
+target_link_libraries(dolfinx PUBLIC Basix::basix)
+
+# Boost
+target_link_libraries(dolfinx PUBLIC Boost::headers)
+
+# MPI
+target_link_libraries(dolfinx PUBLIC MPI::MPI_CXX)
+
+target_link_libraries(dolfinx PUBLIC spdlog::spdlog)
+
+# HDF5
+target_link_libraries(dolfinx PUBLIC hdf5::hdf5)
+
+# ------------------------------------------------------------------------------
+# Optional packages
+
+# ADIOS2
+if(ADIOS2_FOUND)
+  target_compile_definitions(dolfinx PUBLIC HAS_ADIOS2)
+  # ADIOS2 2.11 and later
+  if(TARGET adios2::cxx_mpi)
+    set(_adios2_mpi_target adios2::cxx_mpi)
+    # And prior
+  elseif(TARGET adios2::cxx11_mpi)
+    set(_adios2_mpi_target adios2::cxx11_mpi)
+  else()
+    message(FATAL_ERROR "ADIOS2 found, but no adios2::cxx*_mpi target found.")
+  endif()
+  target_link_libraries(dolfinx PUBLIC ${_adios2_mpi_target})
+endif()
+
+# PETSc
+if(DOLFINX_ENABLE_PETSC AND PETSC_FOUND)
+  target_link_libraries(dolfinx PUBLIC PkgConfig::PETSC)
+  target_compile_definitions(dolfinx PUBLIC HAS_PETSC)
+endif()
+
+# SLEPC
+if(DOLFINX_ENABLE_SLEPC AND SLEPC_FOUND)
+  target_link_libraries(dolfinx PUBLIC PkgConfig::SLEPC)
+  target_compile_definitions(dolfinx PUBLIC HAS_SLEPC)
+endif()
+
+# SCOTCH
+if(DOLFINX_ENABLE_SCOTCH AND SCOTCH_FOUND)
+  target_compile_definitions(dolfinx PUBLIC HAS_PTSCOTCH)
+  target_link_libraries(dolfinx PRIVATE SCOTCH::ptscotch)
+  if(TARGET SCOTCH::scotcherr)
+    target_link_libraries(dolfinx PRIVATE SCOTCH::scotcherr)
+  endif()
+endif()
+
+# ParMETIS
+if(DOLFINX_ENABLE_PARMETIS AND ParMETIS_FOUND)
+  target_compile_definitions(dolfinx PUBLIC HAS_PARMETIS)
+  target_link_libraries(dolfinx PRIVATE ParMETIS::ParMETIS)
+endif()
+
+# KaHIP
+if(DOLFINX_ENABLE_KAHIP AND KaHIP_FOUND)
+  target_compile_definitions(dolfinx PUBLIC HAS_KAHIP)
+  target_link_libraries(dolfinx PRIVATE KaHIP::KaHIP)
+endif()
+
+# SuperLU_DIST
+if(DOLFINX_ENABLE_SUPERLU_DIST AND SUPERLU_DIST_FOUND)
+  target_compile_definitions(dolfinx PUBLIC HAS_SUPERLU_DIST)
+  target_link_libraries(dolfinx PRIVATE PkgConfig::SUPERLU_DIST)
+endif()
+
+# ------------------------------------------------------------------------------
+# Install dolfinx library and header files
+
+# Add all discovered linker paths to install rpath?
+set_target_properties(
+  dolfinx
+  PROPERTIES INSTALL_RPATH_USE_LINK_PATH ${DOLFINX_INSTALL_RPATH_USE_LINK_PATH}
+)
+
+install(
+  TARGETS dolfinx
+  EXPORT DOLFINXTargets
+  RUNTIME_DEPENDENCY_SET dependencies
+  RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR} COMPONENT RuntimeExecutables
+  LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT RuntimeLibraries
+  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} COMPONENT Development
+)
+
+if(INSTALL_RUNTIME_DEPENDENCIES AND WIN32)
+  install(
+    RUNTIME_DEPENDENCY_SET dependencies DESTINATION ${CMAKE_INSTALL_BINDIR}
+    PRE_EXCLUDE_REGEXES [[api-ms-win-.*]] [[ext-ms-.*]]
+    POST_EXCLUDE_REGEXES [[.*(\\|/)system32(\\|/).*\.dll]]
+    DIRECTORIES $<TARGET_FILE_DIR:Basix::basix> $<TARGET_FILE_DIR:hdf5::hdf5>
+  )
+endif()
+
+# Generate DOLFINTargets.cmake
+install(
+  EXPORT DOLFINXTargets
+  NAMESPACE dolfinx::
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dolfinx
+)
+
+# Install the header files
+install(
+  FILES dolfinx.h
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+  COMPONENT Development
+)
+
+foreach(DIR ${DOLFINX_DIRS})
+  install(
+    FILES ${HEADERS_${DIR}}
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dolfinx/${DIR}
+    COMPONENT Development
+  )
+endforeach()
+
+install(
+  FILES ${CMAKE_CURRENT_BINARY_DIR}/common/version.h
+  DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/dolfinx/common
+  COMPONENT Development
+)
+
+# ------------------------------------------------------------------------------
+# Generate CMake config files (DOLFINXConfig{,Version}.cmake)
+include(CMakePackageConfigHelpers)
+write_basic_package_version_file(
+  ${CMAKE_BINARY_DIR}/dolfinx/DOLFINXConfigVersion.cmake
+  VERSION ${DOLFINX_VERSION}
+  COMPATIBILITY AnyNewerVersion
+)
+
+configure_package_config_file(
+  ${DOLFINX_SOURCE_DIR}/cmake/templates/DOLFINXConfig.cmake.in
+  ${CMAKE_BINARY_DIR}/dolfinx/DOLFINXConfig.cmake
+  INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dolfinx
+)
+
+# Install CMake helper files
+install(
+  FILES
+    ${CMAKE_BINARY_DIR}/dolfinx/DOLFINXConfig.cmake
+    ${CMAKE_BINARY_DIR}/dolfinx/DOLFINXConfigVersion.cmake
+    ${DOLFINX_SOURCE_DIR}/cmake/modules/FindUFCx.cmake
+    ${DOLFINX_SOURCE_DIR}/cmake/modules/DolfinxDeveloperCompilerFlags.cmake
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/dolfinx
+  COMPONENT Development
+)
+
+# ------------------------------------------------------------------------------
+# Generate pkg-config file and install it
+
+# Define packages that should be required by pkg-config file
+block(
+  SCOPE_FOR VARIABLES
+  PROPAGATE PKG_REQUIRES PKG_CXXFLAGS PKG_LINKFLAGS PKG_INCLUDES PKG_DEFINITIONS
+)
+  set(PKG_REQUIRES "spdlog")
+  list(APPEND PKG_REQUIRES "basix")
+  list(APPEND PKG_REQUIRES "pugixml")
+
+  if(TARGET PkgConfig::PETSC)
+    list(APPEND PKG_REQUIRES ${PETSC_MODULE_NAME})
+  endif()
+  if(TARGET PkgConfig::SLEPC)
+    list(APPEND PKG_REQUIRES ${SLEPC_MODULE_NAME})
+  endif()
+  if(TARGET PkgConfig::SUPERLU_DIST)
+    list(APPEND PKG_REQUIRES ${SUPERLU_DIST_MODULE_NAME})
+  endif()
+
+  string(REPLACE ";" " " PKG_REQUIRES "${PKG_REQUIRES}")
+
+  # Get link libraries and includes
+  get_target_property(
+    PKGCONFIG_DOLFINX_TARGET_LINK_LIBRARIES
+    dolfinx
+    INTERFACE_LINK_LIBRARIES
+  )
+  get_target_property(
+    PKGCONFIG_DOLFINX_INCLUDE_DIRECTORIES
+    dolfinx
+    INTERFACE_SYSTEM_INCLUDE_DIRECTORIES
+  )
+  if(PKGCONFIG_DOLFINX_INCLUDE_DIRECTORIES)
+    list(FILTER PKGCONFIG_DOLFINX_INCLUDE_DIRECTORIES EXCLUDE REGEX "^\\$<|>$")
+  else()
+    set(PKGCONFIG_DOLFINX_INCLUDE_DIRECTORIES "")
+  endif()
+
+  # Add imported targets to lists for creating pkg-config file
+  set(PKGCONFIG_DOLFINX_LIBS)
+
+  foreach(_target ${PKGCONFIG_DOLFINX_TARGET_LINK_LIBRARIES})
+    if("${_target}" MATCHES "^[^<>]+$") # Skip "$<foo...>", which we get with
+      # static libs
+      if("${_target}" MATCHES "^.*::.*$")
+        # Get include paths
+        get_target_property(_inc_dirs ${_target} INTERFACE_INCLUDE_DIRECTORIES)
+
+        if(_inc_dirs)
+          list(APPEND PKGCONFIG_DOLFINX_INCLUDE_DIRECTORIES ${_inc_dirs})
+        endif()
+
+        # Get libraries
+        get_target_property(_libs ${_target} INTERFACE_LINK_LIBRARIES)
+
+        if(_libs)
+          list(APPEND PKGCONFIG_DOLFINX_LIBS ${_libs})
+        endif()
+
+      else()
+        # 'regular' libs, i.e. not imported targets
+        list(APPEND PKGCONFIG_DOLFINX_LIBS ${_target})
+      endif()
+
+      # Special handling to extract data for compiled Boost imported
+      # targets to use in generate pkg-config file
+      if(
+        ("${_target}" MATCHES "^.*Boost::.*$")
+        AND NOT "${_target}" STREQUAL "Boost::headers"
+      )
+        get_target_property(_libs ${_target} IMPORTED_LOCATION_RELEASE)
+
+        if(_libs)
+          list(APPEND PKGCONFIG_DOLFINX_LIBS ${_libs})
+        endif()
+      endif()
+    endif()
+  endforeach()
+
+  # Join include lists and remove duplicates
+  list(REMOVE_DUPLICATES PKGCONFIG_DOLFINX_INCLUDE_DIRECTORIES)
+  list(REMOVE_DUPLICATES PKGCONFIG_DOLFINX_LIBS)
+
+  # Convert include dirs to -I<incdir> form
+  set(PKG_INCLUDES)
+  foreach(_inc_dir ${PKGCONFIG_DOLFINX_INCLUDE_DIRECTORIES})
+    set(PKG_INCLUDES "-I${_inc_dir} ${PKG_INCLUDES}")
+  endforeach()
+
+  # Get dolfinx definitions
+  get_target_property(
+    PKG_DOLFINX_DEFINITIONS
+    dolfinx
+    INTERFACE_COMPILE_DEFINITIONS
+  )
+  set(PKG_DEFINITIONS)
+
+  foreach(_def ${PKG_DOLFINX_DEFINITIONS})
+    set(PKG_DEFINITIONS "${PKG_DEFINITIONS} -D${_def}")
+  endforeach()
+
+  # Convert compiler flags and definitions into space separated strings
+  string(REPLACE ";" " " PKG_CXXFLAGS "${CMAKE_CXX_FLAGS}")
+  string(REPLACE ";" " " PKG_LINKFLAGS "${CMAKE_EXE_LINKER_FLAGS}")
+
+  # Convert libraries to -L<libdir> -l<lib> form
+  foreach(_lib ${PKGCONFIG_DOLFINX_LIBS})
+    # Add -Wl,option directives
+    if("${_lib}" MATCHES "-Wl,[^ ]*")
+      set(PKG_LINKFLAGS "${_lib} ${PKG_LINKFLAGS}")
+    else()
+      get_filename_component(_path ${_lib} DIRECTORY)
+      get_filename_component(_name ${_lib} NAME_WE)
+      string(REPLACE "lib" "" _name "${_name}")
+
+      # Add libraries that matches the form -L<libdir> -l<lib>
+      if(NOT "${_path}" STREQUAL "")
+        set(PKG_LINKFLAGS "-L${_path} -l${_name} ${PKG_LINKFLAGS}")
+      endif()
+    endif()
+
+    # Special handling for ADIOS2 and HDF5 imported targets which expose
+    # IMPORTED_LOCATION_RELEASE (or IMPORTED_LOCATION) rather than
+    # INTERFACE_LINK_LIBRARIES
+    if(
+      "${_target}" MATCHES "^.*adios2::.*$"
+      OR "${_target}" MATCHES "^.*hdf5::.*$"
+    )
+      get_target_property(_libs ${_target} IMPORTED_LOCATION_RELEASE)
+
+      if(NOT _libs)
+        get_target_property(_libs ${_target} IMPORTED_LOCATION)
+      endif()
+
+      if(_libs)
+        list(APPEND PKGCONFIG_DOLFINX_LIBS ${_libs})
+      endif()
+    endif()
+  endforeach()
+
+  # Remove duplicated link flags
+  separate_arguments(PKG_LINKFLAGS)
+  list(REMOVE_DUPLICATES PKG_LINKFLAGS)
+  string(REPLACE ";" " " PKG_LINKFLAGS "${PKG_LINKFLAGS}")
+
+  # Boost include dir (used as pkg-config variable)
+  get_target_property(
+    BOOST_INCLUDE_DIR
+    Boost::headers
+    INTERFACE_INCLUDE_DIRECTORIES
+  )
+endblock()
+
+# Configure and install pkg-config file
+configure_file(
+  ${DOLFINX_SOURCE_DIR}/cmake/templates/dolfinx.pc.in
+  ${CMAKE_BINARY_DIR}/dolfinx.pc
+  @ONLY
+)
+install(
+  FILES ${CMAKE_BINARY_DIR}/dolfinx.pc
+  DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig
+  COMPONENT Development
+)
+
+# ------------------------------------------------------------------------------
